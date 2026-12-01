@@ -33,6 +33,8 @@ export interface Capabilities {
   tempoRamps: boolean;
   /** Plays swing. */
   swing: boolean;
+  /** Leader side: takes `swing` requests from followers (sets its swing and re-sends `state`). Optional (0.4.0). */
+  swingRequests?: boolean;
   /** Has its own meter (else it uses the leader's). */
   meter: boolean;
   /** Wants to be the leader (e.g. its sequencer runs on the audio thread). */
@@ -79,6 +81,8 @@ export interface StateMessage extends Envelope {
 export interface TransportMessage extends Envelope { type: 'transport'; action: 'start' | 'stop'; atBeat?: number; all?: boolean }
 /** Request (to the leader) to change tempo. */
 export interface TempoMessage extends Envelope { type: 'tempo'; bpm: number; atBeat?: number; rampBeats?: number }
+/** Request (to the leader) to set the session swing (0.5 to 0.75). Leaders without `swingRequests` ignore it. */
+export interface SwingMessage extends Envelope { type: 'swing'; swing: number }
 /** Snapshot slot action, for any peer. `recall` is idempotent; `store` is opt-in per app. */
 export interface SnapshotMessage extends Envelope { type: 'snapshot'; op: 'recall' | 'stopSequence' | 'store'; slot: number; atBeat?: number; glide?: { beats?: number; seconds?: number } }
 /** Relay mode only: round-trip probe. */
@@ -90,10 +94,10 @@ export interface NotesMessage extends Envelope { type: 'notes'; notes: { beat: n
 
 /** Any NC Sync v1 message. */
 export type NcSyncMessage = HelloMessage | ByeMessage | HeartbeatMessage | StateMessage | TransportMessage | TempoMessage
-  | SnapshotMessage | PingMessage | PongMessage | NotesMessage;
+  | SwingMessage | SnapshotMessage | PingMessage | PongMessage | NotesMessage;
 
 /** The message `type`s defined by v1. */
-export const MESSAGE_TYPES = ['hello', 'bye', 'heartbeat', 'state', 'transport', 'tempo', 'snapshot', 'ping', 'pong', 'notes'] as const;
+export const MESSAGE_TYPES = ['hello', 'bye', 'heartbeat', 'state', 'transport', 'tempo', 'swing', 'snapshot', 'ping', 'pong', 'notes'] as const;
 
 /** Body of a message: everything except the envelope. */
 export type MessageBody<M extends NcSyncMessage> = Omit<M, keyof Envelope> & { type: M['type'] };
@@ -136,6 +140,7 @@ export function parseMessage(value: unknown): NcSyncMessage | null {
     case 'state': return m.clock && typeof m.clock === 'object' ? m as unknown as StateMessage : null;
     case 'transport': return m.action === 'start' || m.action === 'stop' ? m as unknown as TransportMessage : null;
     case 'tempo': return num(m.bpm) && (m.bpm as number) > 0 ? m as unknown as TempoMessage : null;
+    case 'swing': return readSwing(m.swing) !== null ? m as unknown as SwingMessage : null;
     case 'snapshot': return (m.op === 'recall' || m.op === 'stopSequence' || m.op === 'store') && num(m.slot) ? m as unknown as SnapshotMessage : null;
     case 'ping': case 'pong': return str(m.id) ? m as unknown as PingMessage | PongMessage : null;
     case 'notes': return Array.isArray(m.notes) ? m as unknown as NotesMessage : null;

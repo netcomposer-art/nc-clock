@@ -108,6 +108,11 @@ The leader clamps `bpm` to the intersection of all peers' `tempoRange`, and appl
 next whole beat at least 0.1 s ahead. A ramp is expanded by the leader into stepped tempo points in the map
 (default every 1/4 beat), so peers without ramp support still follow exactly.
 
+### swing (request)
+`swing`: 0.5 (straight) to 0.75 (dotted). Asks the leader to set the session swing. A leader that advertises
+`swingRequests` sets its swing to it and sends `state` at once, so every peer hears the new `state.swing`; any other
+leader ignores it (added in nc-clock 0.4; older peers drop it as an unknown type).
+
 ### snapshot (any peer)
 Preset slots, for apps that have them.
 
@@ -131,6 +136,7 @@ Reserved for a future version. Receivers MUST ignore it in v1.
 | `tempoRange` | `[min, max]` | Tempo the peer can play. |
 | `tempoRamps` | bool | Follows ramps natively. |
 | `swing` | bool | Plays `state.swing` (and its app may set it while leading). |
+| `swingRequests` | bool, optional | Leader side: takes `swing` requests from followers. |
 | `meter` | bool | Has its own meter; else it uses the leader's (default 4/4). |
 | `prefersLeader` | bool | Wants to lead (e.g. its sequencer runs on the audio thread). |
 | `canLead` | bool | Can lead at all. |

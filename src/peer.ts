@@ -78,6 +78,12 @@ export interface NcSyncPeerOptions {
    * to 0.75. Values outside are clamped; `null`, `undefined` or NaN send "unset" (0). Omit it if your app has no swing.
    */
   swing?: () => number | null | undefined;
+  /**
+   * While this peer leads: a follower asked for this swing (0.5 to 0.75, from {@link NcSyncPeer.requestSwing}). Set
+   * your own swing to it; `state` goes out again right after, so every peer hears it. Giving it advertises the
+   * `swingRequests` capability. Omit it and requests are ignored (followers keep the leader's swing).
+   */
+  setSwing?: (swing: number) => void;
   /** Heartbeat period (ms). Default 1000. */
   heartbeatMs?: number;
   /** A visible peer is gone after this silence (ms). Default 3000. */
@@ -121,7 +127,7 @@ export class NcSyncPeer implements ClockAuthority {
   term = 0;
   /** Other live peers by id. */
   readonly peers = new Map<string, PeerInfo>();
-  private readonly o: Required<Omit<NcSyncPeerOptions, 'channel' | 'locks' | 'capabilities' | 'instanceId'>>;
+  private readonly o: Required<Omit<NcSyncPeerOptions, 'channel' | 'locks' | 'capabilities' | 'instanceId' | 'setSwing'>> & { setSwing: ((swing: number) => void) | null };
   // Each start that waits on the start gate takes a number; a newer start or any stop makes it stale.
   private startWaits = 0;
   private readonly caps: Capabilities;
@@ -151,6 +157,7 @@ export class NcSyncPeer implements ClockAuthority {
     const g = globalThis as { navigator?: { locks?: LocksLike }; document?: { visibilityState?: string }; crypto?: { randomUUID?: () => string }; performance?: Performance };
     this.clock = options.clock;
     this.caps = { ...DEFAULT_CAPABILITIES, ...options.capabilities };
+    if (options.setSwing) this.caps.swingRequests = true;
     this.channelOption = options.channel ?? DEFAULT_CHANNEL;
     this.locks = options.locks === undefined ? g.navigator?.locks ?? null : options.locks;
     this.id = options.instanceId ?? g.crypto?.randomUUID?.() ?? `p-${Math.random().toString(36).slice(2)}`;
@@ -161,6 +168,7 @@ export class NcSyncPeer implements ClockAuthority {
       hidden: options.hidden ?? (() => g.document?.visibilityState === 'hidden'),
       outputLatencyMs: options.outputLatencyMs ?? (() => null),
       swing: options.swing ?? (() => null),
+      setSwing: options.setSwing ?? null,
       heartbeatMs: options.heartbeatMs ?? 1000, peerTimeoutMs: options.peerTimeoutMs ?? 3000,
       hiddenPeerTimeoutMs: options.hiddenPeerTimeoutMs ?? 65000,
       startLeadSeconds: options.startLeadSeconds ?? 0.2, minLeadSeconds: options.minLeadSeconds ?? 0.1,
@@ -229,6 +237,26 @@ export class NcSyncPeer implements ClockAuthority {
    * if it was sent, false on a follower (a follower's swing is local until the leader's next `state`).
    */
   publishState(): boolean { if (!this.leader || !this.channel) return false; this.broadcastState(); return true; }
+
+  /**
+   * Whether a swing change here reaches the session: this peer leads (and its own swing is the session's), or the
+   * leader takes swing requests. False while a leader that doesn't (an older app) sets the swing.
+   */
+  swingSettable(): boolean {
+    if (this.leader || !this.channel) return true;
+    for (const p of this.peers.values()) if (p.leader) return p.capabilities.swingRequests === true;
+    return false;
+  }
+  /**
+   * Set the session swing (0.5 to 0.75): while leading, through `setSwing` and a fresh `state`; while following, a
+   * request the leader applies if it takes them ({@link swingSettable}). The new value comes back through `onSwing`.
+   */
+  requestSwing(swing: number): void {
+    if (!Number.isFinite(swing)) return;
+    const v = Math.min(SWING_MAX, Math.max(SWING_STRAIGHT, swing));
+    if (this.leader) { this.o.setSwing?.(v); if (this.channel) this.broadcastState(); return; }
+    this.send({ type: 'swing', swing: v });
+  }
 
   /** Send a snapshot slot action (`recall` is idempotent; receivers never echo it). */
   sendSnapshot(op: SnapshotMessage['op'], slot: number, extra: { atBeat?: number; glide?: SnapshotMessage['glide'] } = {}): void {
@@ -373,6 +401,7 @@ export class NcSyncPeer implements ClockAuthority {
         } else { this.startWaits++; this.decideStop(m.all ?? false); }
       } break;
       case 'tempo': if (this.leader) this.decideTempo(m.bpm, m.atBeat, m.rampBeats); break;
+      case 'swing': if (this.leader && this.o.setSwing) { this.o.setSwing(Math.min(SWING_MAX, Math.max(SWING_STRAIGHT, m.swing))); this.broadcastState(); } break;
       case 'snapshot': for (const l of [...this.snapshotListeners]) l(m); break;
       case 'ping': this.send({ type: 'pong', id: m.id, receivedAt: this.o.now() }); break;
       default: break;

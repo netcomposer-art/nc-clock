@@ -6,6 +6,10 @@ The NC Sync protocol has its own major version (`proto: "nc-sync/1"`); see docs/
 ## [Unreleased]
 
 ### Added
+- Swing requests (Peter, 2026-11-30: one shared swing anyone can set). A new `swing` message asks the leader to set the
+  session swing; `NcSyncPeer.requestSwing(v)` sends it (or, while leading, applies it), and `swingSettable()` says
+  whether it will reach the session. A leader opts in with the `setSwing` option, which also advertises the new
+  optional `swingRequests` capability; leaders without it (older apps) ignore the message, as v1 ignores unknown types.
 - `BlockFrame` (core, AudioWorklet safe): the frame a render quantum really starts on. Under load Chrome sometimes
   hands `process()` the last quantum's `currentFrame` again (once or a few times in a row), then the right one; a
   worklet that schedules from it misses a step, plays the one before twice (128 frames late), or leaves a hole in a
