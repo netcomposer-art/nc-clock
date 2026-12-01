@@ -215,6 +215,55 @@ test('state.swing is the leader swing callback, and publishState delivers a chan
   } finally { leader.stop(); follower.stop(); }
 });
 
+test('requestSwing: a follower sets the session swing through a leader with setSwing; an old leader ignores it', async () => {
+  const h = hub(), now = { t: 1000 };
+  let swing = 0.5;
+  const leader = new NcSyncPeer({
+    app: 'Studio', version: '0.4.0', clock: new NcClock({ bpm: 120, timebase: 'shared' }), channel: h.channel(), locks: null,
+    now: () => now.t, heartbeatMs: 60_000, joinGraceMs: 0, instanceId: 'studio', swing: () => swing,
+    setSwing: (v) => { swing = v; }, capabilities: { prefersLeader: true, swing: true },
+  });
+  const follower = new NcSyncPeer({
+    app: 'Drums', version: '0.4.0', clock: new NcClock({ bpm: 120, timebase: 'shared' }), channel: h.channel(), locks: null,
+    now: () => now.t, heartbeatMs: 60_000, joinGraceMs: 0, instanceId: 'drums',
+  });
+  const heard: number[] = [];
+  follower.onSwing(v => heard.push(v));
+  try {
+    await leader.start(); await follower.start(); await flush();
+    assert.equal(follower.isLeader, false);
+    assert.equal(follower.swingSettable(), true, 'the leader advertises swingRequests');
+    follower.requestSwing(0.62); await flush();
+    assert.equal(swing, 0.62);
+    assert.equal(follower.swing, 0.62);
+    follower.requestSwing(0.9); await flush();
+    assert.equal(swing, 0.75, 'clamped');
+    assert.deepEqual(heard, [0.5, 0.62, 0.75]);
+    // The leader's own request goes through setSwing too.
+    leader.requestSwing(0.55); await flush();
+    assert.equal(follower.swing, 0.55);
+    assert.equal(parseMessage(envelope({ type: 'swing', swing: 0.2 } as never, 'x', 1, 1, 1)), null, 'out of range is dropped');
+  } finally { leader.stop(); follower.stop(); }
+  // A leader without setSwing: not settable, and a request changes nothing.
+  const h2 = hub();
+  let fixed = 0.6;
+  const old = new NcSyncPeer({
+    app: 'Old', version: '0.3.0', clock: new NcClock({ bpm: 120, timebase: 'shared' }), channel: h2.channel(), locks: null,
+    now: () => now.t, heartbeatMs: 60_000, joinGraceMs: 0, instanceId: 'old', swing: () => fixed, capabilities: { prefersLeader: true },
+  });
+  const f2 = new NcSyncPeer({
+    app: 'Drums', version: '0.4.0', clock: new NcClock({ bpm: 120, timebase: 'shared' }), channel: h2.channel(), locks: null,
+    now: () => now.t, heartbeatMs: 60_000, joinGraceMs: 0, instanceId: 'd2',
+  });
+  try {
+    await old.start(); await f2.start(); await flush();
+    assert.equal(f2.swingSettable(), false);
+    f2.requestSwing(0.7); await flush();
+    assert.equal(f2.swing, 0.6);
+    assert.equal(fixed, 0.6);
+  } finally { old.stop(); f2.stop(); }
+});
+
 test('swing back-compat: an old leader (always swing 0) or a bad value never changes the session swing', async () => {
   const h = hub(), now = { t: 2000 };
   const { clock, peer } = makePeer(h, 'listener', now);
